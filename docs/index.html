@@ -80,13 +80,43 @@ function makeDemo(){
   }
   return out;
 }
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function decrypt(f,pw){
+  const km=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+  const key=await crypto.subtle.deriveKey({name:"PBKDF2",salt:b64(f.salt),iterations:f.iter,hash:"SHA-256"},km,{name:"AES-GCM",length:256},false,["decrypt"]);
+  const raw=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(f.iv)},key,b64(f.data));
+  return JSON.parse(new TextDecoder().decode(raw));
+}
+function askPassword(f){
+  return new Promise(res=>{
+    $("#view").innerHTML=`<div class="card" style="max-width:420px;margin:30px auto"><b>Ma'lumot parol bilan himoyalangan</b><p class="sub">Parol faqat shu brauzerda ishlatiladi, hech qayerga yuborilmaydi.</p>
+    <form id="pf"><input type="password" id="pw" placeholder="Parol" style="width:100%" autofocus><label style="display:block;margin:8px 0;color:var(--mute);font-size:13px"><input type="checkbox" id="rem"> Shu qurilmada eslab qol</label>
+    <button style="padding:8px 18px;border-radius:8px;border:0;background:var(--acc);color:#fff;font:inherit;cursor:pointer">Ochish</button> <button type="button" id="dm" style="padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;cursor:pointer">Namunani ko'rish</button>
+    <p id="pe" style="color:var(--bad);margin:8px 0 0"></p></form></div>`;
+    $("#dm").onclick=()=>res(null);
+    $("#pf").onsubmit=async e=>{e.preventDefault();const pw=$("#pw").value;
+      try{const d=await decrypt(f,pw);if($("#rem").checked){try{localStorage.setItem("hayot_pw",pw);}catch(_){}}res(d);}
+      catch(_){$("#pe").textContent="Parol noto'g'ri.";}};
+  });
+}
+async function openEncrypted(f,saved){
+  if(saved){try{return await decrypt(f,saved);}catch(_){try{localStorage.removeItem("hayot_pw");}catch(__){}}}
+  return askPassword(f);
+}
 async function load(){
   try{const c=await fetch("config.json");if(c.ok)Object.assign(CFG,await c.json());}catch(e){}
-  try{const e=await fetch("entries.json");if(e.ok)D=await e.json();}catch(e){}
+  let saved=null;try{saved=localStorage.getItem("hayot_pw");}catch(e){}
+  try{
+    const r=await fetch("entries.enc.json?t="+Date.now());
+    if(r.ok){const f=await r.json();const d=await openEncrypted(f,saved);if(d&&Object.keys(d).length)D=d;}
+  }catch(e){}
+  if(!Object.keys(D).length){try{const e=await fetch("entries.json");if(e.ok)D=await e.json();}catch(_){}}
   if(!Object.keys(D).length){D=makeDemo();demo=true;}
   start();
 }
-$("#file").onchange=async e=>{const f=e.target.files[0];if(!f)return;D=JSON.parse(await f.text());demo=false;start();};
+$("#file").onchange=async e=>{const f=e.target.files[0];if(!f)return;const j=JSON.parse(await f.text());
+  let d=j;if(j&&j.v&&j.data)d=await openEncrypted(j,null);
+  if(d&&Object.keys(d).length){D=d;demo=false;start();}};
 
 function days(prefix){return Object.keys(D).filter(k=>k.startsWith(prefix)).sort();}
 function hrs(e){return CATS.reduce((s,c)=>s+(+e[c[0]]||0),0);}

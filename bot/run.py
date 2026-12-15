@@ -3,21 +3,28 @@
 Rejimlar:
   python bot/run.py morning   ertalabki savolni yuboradi
   python bot/run.py evening   kechki hisobot shablonini yuboradi
-  python bot/run.py poll      kelgan javoblarni o'qib, docs/entries.json ga yozadi
+  python bot/run.py poll      kelgan javoblarni o'qib, docs/entries.enc.json ga shifrlab yozadi
 
 Faqat standart kutubxona ishlatiladi.
 """
+import base64
+import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent.parent
-ENTRIES = ROOT / "docs" / "entries.json"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import report  # noqa: E402
+ENC = ROOT / "docs" / "entries.enc.json"   # parol bilan shifrlangan ma'lumot
+PASSWORD = os.environ.get("DASH_PASSWORD", "")
+ITER = 310000
 STATE = ROOT / ".state" / "state.json"
 TOKEN = os.environ.get("BOT_TOKEN", "")
 FIXED_CHAT = os.environ.get("CHAT_ID", "").strip()
@@ -78,6 +85,40 @@ def dump(path, obj):
                     encoding="utf-8")
 
 
+
+# ---------- shifrlash (AES-GCM, kalit PBKDF2 dan) ----------
+def _aes(salt):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    key = hashlib.pbkdf2_hmac("sha256", PASSWORD.encode(), salt, ITER, 32)
+    return AESGCM(key)
+
+
+def load_entries():
+    """Shifrlangan faylni ochadi. Fayl yo'q bo'lsa: ({}, None)."""
+    if not ENC.exists():
+        return {}, None
+    f = json.loads(ENC.read_text(encoding="utf-8"))
+    salt = base64.b64decode(f["salt"])
+    try:
+        raw = _aes(salt).decrypt(base64.b64decode(f["iv"]),
+                                 base64.b64decode(f["data"]), None)
+    except Exception:
+        raise SystemExit("Parol noto'g'ri: DASH_PASSWORD bu fayl parolidan farq qiladi. "
+                         "Ma'lumot ustiga yozilmadi.")
+    return json.loads(raw.decode("utf-8")), salt
+
+
+def save_entries(entries, salt):
+    salt = salt or secrets.token_bytes(16)
+    iv = secrets.token_bytes(12)
+    raw = json.dumps(entries, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    data = _aes(salt).encrypt(iv, raw, None)
+    out = {"v": 1, "iter": ITER, "salt": base64.b64encode(salt).decode(),
+           "iv": base64.b64encode(iv).decode(), "data": base64.b64encode(data).decode()}
+    ENC.parent.mkdir(parents=True, exist_ok=True)
+    ENC.write_text(json.dumps(out), encoding="utf-8")
+
+
 def tg(method, **params):
     req = urllib.request.Request(
         f"https://api.telegram.org/bot{TOKEN}/{method}",
@@ -95,6 +136,20 @@ def send(chat_id, text, html=False):
     if html:
         p["parse_mode"] = "HTML"
     tg("sendMessage", **p)
+
+
+def send_photo(chat_id, png, caption=""):
+    b = secrets.token_hex(16)
+    body = b""
+    for name, val in (("chat_id", str(chat_id)), ("caption", caption[:1000])):
+        body += (f"--{b}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n").encode()
+    body += (f"--{b}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"hisobot.png\"\r\n"
+             "Content-Type: image/png\r\n\r\n").encode() + png + f"\r\n--{b}--\r\n".encode()
+    req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendPhoto", data=body,
+                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        if not json.load(r).get("ok"):
+            raise RuntimeError("sendPhoto")
 
 
 def esc(s):
@@ -176,6 +231,30 @@ def summary(day, entry):
     return f"Saqlandi ({day}). " + "; ".join(parts)
 
 
+
+def send_period(chat, entries, keys, span, title, mode):
+    if not keys:
+        send(chat, f"{title}: ma'lumot yo'q.")
+        return
+    try:
+        send_photo(chat, report.chart_png(entries, keys, title, mode), title)
+    except Exception as e:  # rasm bo'lmasa ham matn boradi
+        print("Rasm yuborilmadi:", type(e).__name__)
+    send(chat, report.period_report(entries, keys, span, title))
+
+
+def send_dashboard(chat, entries, kind, arg=""):
+    today = now().date()
+    if kind == "kun":
+        day = arg if re.fullmatch(r"\d{4}-\d{2}-\d{2}", arg) else str(today)
+        if day not in entries and not arg and entries:
+            day = max(entries)
+        send(chat, report.day_report(entries, day))
+        return
+    keys, span, title, mode = report.period(entries, kind, today)
+    send_period(chat, entries, keys, span, title, mode)
+
+
 # ---------- asosiy ish ----------
 def handle(msg, state, entries):
     chat = msg["chat"]["id"]
@@ -194,11 +273,16 @@ def handle(msg, state, entries):
     today = now().strftime("%Y-%m-%d")
     if text.startswith("/start"):
         send(chat, "Salom! Har kuni 08:00 da ishlaringizni, 21:00 da kun hisobotini so'rayman. "
-                   "Javoblar dashboardga tushadi. Javob saqlanishi bir necha daqiqa olishi mumkin.\n"
+                   "Dashboard shu yerning o'zida: /kun, /hafta, /oy, /yil. "
+                   "Javob bir necha daqiqa kechikishi mumkin.\n"
                    "/shablon - kechki shablonni qayta olish")
         return
     if text.startswith("/shablon"):
         send(chat, evening_text(today, entries), html=True)
+        return
+    cmd = text.split()[0].split("@")[0].lstrip("/").lower() if text.startswith("/") else ""
+    if cmd in ("kun", "hafta", "oy", "yil"):
+        send_dashboard(chat, entries, cmd, " ".join(text.split()[1:]))
         return
 
     pairs, bad = parse_pairs(text)
@@ -207,6 +291,7 @@ def handle(msg, state, entries):
         entries.setdefault(day, {}).update(pairs)
         note = f" Raqam kutilgan: {', '.join(bad)}." if bad else ""
         send(chat, summary(day, entries[day]) + note)
+        send(chat, report.day_report(entries, day))
     elif prompt.get("kind") == "morning":
         day = prompt.get("date", today)
         tasks = parse_tasks(text)
@@ -223,27 +308,40 @@ def poll(state, entries):
     for u in ups:
         state["offset"] = u["update_id"] + 1
         if "message" in u and "text" in u["message"]:
-            handle(u["message"], state, entries)
+            try:
+                handle(u["message"], state, entries)
+            except Exception as e:  # bitta xabar butun jarayonni to'xtatmasin
+                print("Xabarni qayta ishlashda xato:", type(e).__name__)
 
 
 def main():
     if not TOKEN:
         raise SystemExit("BOT_TOKEN yo'q")
+    if len(PASSWORD) < 8:
+        raise SystemExit("DASH_PASSWORD yo'q yoki 8 belgidan qisqa. README.md ga qarang.")
     mode = sys.argv[1] if len(sys.argv) > 1 else "poll"
     state = load(STATE, {"offset": 0, "chat_id": None, "prompt": None})
     if FIXED_CHAT and state["chat_id"] is None:
         state["chat_id"] = int(FIXED_CHAT)
-    entries = load(ENTRIES, {})
+    entries, salt = load_entries()
+    before = json.dumps(entries, sort_keys=True)
     poll(state, entries)  # avval kutib turgan javoblarni qabul qilamiz
     chat = state["chat_id"]
     day = now().strftime("%Y-%m-%d")
     if chat and mode == "morning":
+        today_d = now().date()
+        for kind, due in (("hafta", today_d.weekday() == 0), ("oy", today_d.day == 1)):
+            if due:
+                st, en, title, span = report.prev_period(kind, today_d)
+                send_period(chat, entries, report.keys_between(entries, str(st), str(en)),
+                            span, title, "days")
         send(chat, "Xayrli tong! Bugungi 3 ta asosiy ishingizni yozing, har birini yangi qatordan.")
         state["prompt"] = {"kind": "morning", "date": day}
     elif chat and mode == "evening":
         send(chat, evening_text(day, entries), html=True)
         state["prompt"] = {"kind": "evening", "date": day}
-    dump(ENTRIES, entries)
+    if json.dumps(entries, sort_keys=True) != before:  # o'zgarmasa, qayta shifrlamaymiz
+        save_entries(entries, salt)
     dump(STATE, state)
 
 

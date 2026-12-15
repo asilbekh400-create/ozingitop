@@ -1,42 +1,46 @@
-# Hayot rejasi: Telegram bot + dashboard (GitHub'da)
+# Hayot rejasi boti (dashboard Telegramning o'zida)
 
-Hammasi GitHub'ning o'zida ishlaydi, serverning keragi yo'q.
+Bot har kuni ertalab ishlaringizni, kechqurun kun hisobotini so'raydi. Natijalarni Telegramning o'zida grafik va matn ko'rinishida ko'rsatadi. Alohida sayt kerak emas.
 
-- **Bot** (`bot/run.py`): GitHub Actions orqali har kuni 08:00 da bugungi ishlarni, 21:00 da kechki hisobot shablonini yuboradi. Javoblaringizni har 20 daqiqada yig'ib, `docs/entries.json` ga yozadi.
-- **Dashboard** (`docs/index.html`): Kun, Oy, Yil ko'rinishlari, vaqt qayerga ketgani, bajarilmagan ishlar va maslahatlar. GitHub Pages'da ochiladi.
-- **Maqsadlar** `docs/config.json` da (uyqu, qadam, mashq, telefon chegarasi, jamg'arma ulushi). O'zingizniki bilan almashtiring.
+## Telegram buyruqlari
 
-## Ishga tushirish (taxminan 10 daqiqa)
+| Buyruq | Nima beradi |
+| --- | --- |
+| /kun | Bugungi natija: bajarilgan ishlar, mashq, uyqu, vaqt qayerga ketgani, maslahatlar. `/kun 2026-12-10` bilan istalgan kun |
+| /hafta | Oxirgi 7 kun: grafik rasm va tahlil |
+| /oy | Joriy oy: grafik rasm va tahlil |
+| /yil | Joriy yil: oylar bo'yicha grafik va tahlil |
+| /shablon | Kechki hisobot shablonini qayta yuborish |
 
-1. Telegramda @BotFather ga `/newbot` yozing va tokenni oling.
-2. GitHub'da yangi repo yarating va shu papkadagi hamma narsani yuklang (`.github` va `.state` papkalari ham).
-3. Repo: Settings > Secrets and variables > Actions > New repository secret:
-   - `BOT_TOKEN`: BotFather bergan token.
-   - `CHAT_ID` (ixtiyoriy): o'zingizning Telegram ID'ingiz. Bo'lmasa, botga birinchi `/start` yozgan odam egasi bo'lib qoladi.
-4. Settings > Actions > General > Workflow permissions: "Read and write permissions" ni tanlang.
-5. Settings > Pages: Source "Deploy from a branch", branch `main`, papka `/docs`.
-6. Actions bo'limida "hayot-bot" ni oching va Run workflow tugmasini bosing (poll). So'ng botingizga Telegramda `/start` yozing va yana bir marta Run workflow bosing.
+Avtomatik: kechki javobingiz saqlangach, kun natijasi o'zi keladi. Har dushanba ertalab o'tgan hafta, oyning 1-kuni o'tgan oy hisoboti yuboriladi.
 
-Dashboard manzili: `https://<login>.github.io/<repo>/`
+## Sirlar (Settings > Secrets and variables > Actions)
 
-## Har kungi ish tartibi
+- `BOT_TOKEN`: BotFather bergan token.
+- `DASH_PASSWORD`: kamida 8 belgili parol. Ma'lumot shu parol bilan shifrlanib `docs/entries.enc.json` ga yoziladi. Parolni faqat shu yerga qo'yasiz, boshqa joyga kiritmaysiz, lekin nusxasini saqlab qo'ying: yo'qolsa, eski ma'lumotni ochib bo'lmaydi.
+- `CHAT_ID` (ixtiyoriy): Telegram ID'ingiz.
 
-- 08:00: bot "bugungi 3 ta ish" deb so'raydi. Har birini yangi qatordan yozib yuborasiz.
-- 21:00: bot ishlaringizni ro'yxat qilib, shablon yuboradi. Shablonni nusxalab, raqamlarni to'ldirib bitta xabarda qaytarasiz. Bilmaganingizni bo'sh qoldirasiz.
-- Javob dashboardga 20 daqiqagacha kechikib tushadi.
-- `/shablon` buyrug'i shablonni qayta yuboradi.
+Settings > Actions > General > Workflow permissions: "Read and write permissions".
 
-## Muhim: maxfiylik
+## Botni aniq vaqtda ishga tushirish
 
-GitHub Pages bepul rejada faqat **ochiq (public) repo** bilan ishlaydi. Unda `docs/entries.json` (ishlaringiz, xarajatlaringiz, sharhlaringiz) hamma uchun ochiq bo'ladi. Ikki yo'l bor:
+GitHub'ning o'z jadvali (cron) kafolatsiz, yangi repolarda soatlab kechikadi. Shuning uchun botni tashqi bepul xizmat (cron-job.org) orqali ishga tushiring:
 
-1. Pages'ni yoqmang, reponi yopiq (private) qoldiring. Dashboardni kompyuteringizda `docs/index.html` ni ochib, o'ng yuqoridagi "Fayldan ochish" orqali `entries.json` ni tanlab ko'rasiz. (Yopiq repoda Actions bepul rejada oyiga 2000 daqiqa beradi, bu sozlama uchun yetadi.)
-2. GitHub Pro/Team tarifida yopiq repoda ham Pages ishlaydi.
+1. GitHub: Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token. Faqat shu repoga ruxsat bering, Repository permissions > **Actions: Read and write**.
+2. cron-job.org da ro'yxatdan o'ting va uchta ish yarating. Hammasida:
+   - URL: `https://api.github.com/repos/asilbekh400-create/ozingitop/actions/workflows/bot.yml/dispatches`
+   - Method: POST
+   - Headers: `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `Content-Type: application/json`
+   - Time zone: Asia/Tashkent
+3. Ishlar:
+   - **poll**: har 5 daqiqada, 07:00-23:59. Body: `{"ref":"main","inputs":{"mode":"poll"}}`
+   - **morning**: har kuni 08:00. Body: `{"ref":"main","inputs":{"mode":"morning"}}`
+   - **evening**: har kuni 21:00. Body: `{"ref":"main","inputs":{"mode":"evening"}}`
 
-Shaxsiy ma'lumot uchun birinchi yo'lni tavsiya qilaman.
+## Xarajat va maxfiylik
 
-## Boshqa eslatmalar
+Har bir ishga tushish GitHub'ning hisobiga bir daqiqa yozadi. Yopiq repoda bepul limit oyiga 2000 daqiqa, 5 daqiqalik poll uchun bu yetmaydi. Ochiq repoda Actions cheksiz bepul. Ma'lumot parol bilan shifrlangani uchun ochiq repoda ham o'qib bo'lmaydi (ochiq qoladi: kod, Telegram chat raqami va commit vaqtlari). Yopiq repoda qolsangiz, pollni 15 daqiqada bir marta qiling.
 
-- GitHub 60 kun faolsiz repoda jadvalli ishlarni o'chirib qo'yishi mumkin. Shunda Actions bo'limida workflow'ni qayta yoqing.
-- Jadval ishlari (cron) bir necha daqiqa kechikishi mumkin. Bu normal.
-- Ma'lumotni qo'lda tuzatish uchun `docs/entries.json` ni tahrirlang.
+## Maqsadlarni o'zgartirish
+
+`docs/config.json`: uyqu, qadam, mashq, telefon chegarasi va jamg'arma ulushi maqsadlari.

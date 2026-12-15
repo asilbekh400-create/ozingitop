@@ -1,5 +1,8 @@
 {
  "chat_id": 5075541248,
  "offset": 465638969,
- "prompt": null
+ "prompt": {
+  "date": "2026-12-15",
+  "kind": "evening"
+ }
 }

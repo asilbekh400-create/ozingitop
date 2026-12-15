@@ -1,0 +1,9 @@
+{
+  "completion": 0.7,
+  "sleep": 7,
+  "exerciseMin": 30,
+  "exerciseDaysShare": 0.5,
+  "steps": 8000,
+  "phoneMax": 2,
+  "saveRate": 0.2
+}

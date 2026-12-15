@@ -1,0 +1,58 @@
+name: hayot-bot
+
+on:
+  schedule:
+    - cron: "0 3 * * *"          # 08:00 Toshkent: ertalabki savol
+    - cron: "0 16 * * *"         # 21:00 Toshkent: kechki hisobot
+    - cron: "10,30,50 2-18 * * *" # javoblarni yig'ish (07:00-23:59 Toshkent)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Rejim"
+        type: choice
+        options: [poll, morning, evening]
+        default: poll
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hayot-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Rejimni aniqlash
+        id: mode
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+        run: |
+          case "$SCHEDULE" in
+            "0 3 * * *") m=morning ;;
+            "0 16 * * *") m=evening ;;
+            *) m="${INPUT_MODE:-poll}" ;;
+          esac
+          echo "mode=$m" >> "$GITHUB_OUTPUT"
+      - name: Botni ishga tushirish
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: python bot/run.py "${{ steps.mode.outputs.mode }}"
+      - name: Ma'lumotni saqlash
+        run: |
+          git config user.name "hayot-bot"
+          git config user.email "hayot-bot@users.noreply.github.com"
+          git add docs/entries.json .state/state.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Ma'lumot yangilandi"
+            git pull --rebase
+            git push
+          fi

@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hayot dashboardi</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c2230;--mute:#667085;--line:#e4e7ec;--ok:#1a9e6e;--warn:#d98a12;--bad:#d6455d;--acc:#2a6fdb}
+@media (prefers-color-scheme:dark){:root{--bg:#12151c;--card:#1b2029;--ink:#e8ebf1;--mute:#98a2b3;--line:#2b3240;--ok:#38c490;--warn:#f0a936;--bad:#ef6b82;--acc:#6aa1ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:22px;margin:0 0 4px}
+h2{font-size:16px;margin:28px 0 10px}
+.sub{color:var(--mute);margin:0 0 16px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+.tabs button{background:var(--card);color:var(--ink);border:1px solid var(--line);padding:8px 18px;cursor:pointer;font:inherit}
+.tabs button:first-child{border-radius:8px 0 0 8px}.tabs button:last-child{border-radius:0 8px 8px 0}
+.tabs button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+input,select{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit}
+.banner{background:rgba(217,138,18,.14);border:1px solid var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:14px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile,.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.tile .v{font-size:24px;font-weight:650}.tile .l{color:var(--mute);font-size:13px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
+.ins{display:grid;gap:8px}
+.in{display:flex;gap:10px;background:var(--card);border:1px solid var(--line);border-left:5px solid var(--mute);border-radius:10px;padding:10px 12px}
+.in.ok{border-left-color:var(--ok)}.in.warn{border-left-color:var(--warn)}.in.bad{border-left-color:var(--bad)}
+.in b{display:block}.in span{color:var(--mute)}
+.task{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}.task:last-child{border:0}
+.task .s{font-weight:600;min-width:92px}.s.y{color:var(--ok)}.s.n{color:var(--bad)}
+.tb{display:grid;grid-template-columns:100px 1fr 100px;gap:8px;align-items:center;margin:6px 0}
+.tb .t{background:var(--line);border-radius:6px;height:14px;overflow:hidden}.tb .t i{display:block;height:100%}
+.tb .h{text-align:right;color:var(--mute);font-size:13px;white-space:nowrap}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}th{color:var(--mute);font-weight:500}
+.chart{position:relative;height:260px}
+.empty{color:var(--mute)}
+ul.plain{margin:0;padding-left:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Hayot dashboardi</h1>
+  <p class="sub" id="sub"></p>
+  <div id="banner"></div>
+  <div class="bar">
+    <div class="tabs" id="tabs"><button data-v="day" class="on">Kun</button><button data-v="month">Oy</button><button data-v="year">Yil</button></div>
+    <input type="date" id="pDay"><input type="month" id="pMonth" hidden><select id="pYear" hidden></select>
+    <label style="margin-left:auto;color:var(--mute);font-size:13px">Fayldan ochish: <input type="file" id="file" accept=".json"></label>
+  </div>
+  <div id="view"></div>
+</div>
+<script>
+"use strict";
+const CATS=[["ish","Ish","#2a6fdb"],["oqish","O'qish","#7b4fd6"],["sport","Sport","#1a9e6e"],["oila","Oila","#e0832a"],["telefon","Telefon/bekor","#d6455d"],["boshqa","Boshqa","#8a8f98"]];
+const MONTHS=["Yanvar","Fevral","Mart","Aprel","May","Iyun","Iyul","Avgust","Sentabr","Oktabr","Noyabr","Dekabr"];
+let D={},CFG={completion:.7,sleep:7,exerciseMin:30,exerciseDaysShare:.5,steps:8000,phoneMax:2,saveRate:.2},demo=false,view="day",charts=[];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const nf=n=>Math.round(n).toLocaleString("ru-RU");
+const f1=n=>(Math.round(n*10)/10).toString().replace(".",",");
+const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+
+function makeDemo(){
+  let seed=7;const r=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  const out={},end=new Date();
+  for(let i=420;i>=0;i--){
+    const d=new Date(end);d.setDate(d.getDate()-i);
+    if(r()<.12)continue;
+    const trend=1-i/700;
+    const tasks=["Hisobot tayyorlash","Ingliz tili darsi","Sport zali"];
+    const done=[1,2,3].filter(()=>r()<.45+.3*trend);
+    out[iso(d)]={tasks,bajarildi:done,mashq:Math.round(r()<.5+.2*trend?20+r()*50:0),uyqu:Math.round((5.8+r()*2+.4*trend)*10)/10,
+      qadam:Math.round(4000+r()*7000),xarajat:Math.round((80+r()*220)*1000),jamgarma:Math.round(r()*60*1000),
+      ish:Math.round((4+r()*4)*2)/2,oqish:Math.round(r()*2.5*2)/2,sport:Math.round(r()*1.5*2)/2,oila:Math.round((1+r()*2)*2)/2,
+      telefon:Math.round((1+r()*3.5)*2)/2,boshqa:Math.round(r()*2*2)/2,
+      yutuq:r()<.6?["Hisobotni tugatdim","Yangi odat boshladim","Oilam bilan vaqt o'tkazdim"][Math.floor(r()*3)]:undefined,
+      qiyin:r()<.5?["Telefon chalg'itdi","Charchoq","Reja yo'q edi"][Math.floor(r()*3)]:undefined};
+  }
+  return out;
+}
+async function load(){
+  try{const c=await fetch("config.json");if(c.ok)Object.assign(CFG,await c.json());}catch(e){}
+  try{const e=await fetch("entries.json");if(e.ok)D=await e.json();}catch(e){}
+  if(!Object.keys(D).length){D=makeDemo();demo=true;}
+  start();
+}
+$("#file").onchange=async e=>{const f=e.target.files[0];if(!f)return;D=JSON.parse(await f.text());demo=false;start();};
+
+function days(prefix){return Object.keys(D).filter(k=>k.startsWith(prefix)).sort();}
+function hrs(e){return CATS.reduce((s,c)=>s+(+e[c[0]]||0),0);}
+function agg(keys){
+  const a={n:keys.length,tTotal:0,tDone:0,sl:[],ex:[],st:[],spent:0,saved:0,h:{},ph:[],wk:[]};
+  CATS.forEach(c=>a.h[c[0]]=0);
+  keys.forEach(k=>{const e=D[k];
+    if(e.tasks&&e.tasks.length){a.tTotal+=e.tasks.length;a.tDone+=(e.bajarildi||[]).filter(i=>i<=e.tasks.length).length;}
+    if(e.uyqu!=null)a.sl.push(+e.uyqu);if(e.mashq!=null)a.ex.push(+e.mashq);if(e.qadam!=null)a.st.push(+e.qadam);
+    a.spent+=+e.xarajat||0;a.saved+=+e.jamgarma||0;
+    CATS.forEach(c=>a.h[c[0]]+=+e[c[0]]||0);
+    if(e.telefon!=null)a.ph.push(+e.telefon);if(e.ish!=null)a.wk.push(+e.ish);});
+  a.tracked=Object.values(a.h).reduce((s,x)=>s+x,0);
+  return a;
+}
+const avg=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
+
+function insights(a,span){
+  const o=[],T=CFG,add=(l,t,d)=>o.push({l,t,d});
+  if(!a.n)return [{l:"warn",t:"Ma'lumot yo'q",d:"Bu davrda hisobot kiritilmagan. Kechki shablonni to'ldirishdan boshlang."}];
+  if(span>1&&(span-a.n)/span>.3)add("warn",`${span-a.n} kun hisobotsiz`,"Kuzatuv bo'lmasa, tahlil ham ishlamaydi. Kechki hisobotni telefondagi eslatma bilan bog'lang, 2 daqiqa yetadi.");
+  if(a.tTotal){const r=a.tDone/a.tTotal;
+    add(r>=T.completion?"ok":r>=T.completion-.2?"warn":"bad",`Ishlarning ${Math.round(r*100)}% bajarilgan (maqsad ${Math.round(T.completion*100)}%)`,
+      r>=T.completion?"Reja real. Shu sur'atni saqlang.":"Ishlar ko'p yoki katta bo'lishi mumkin. Kuniga 1-2 ta eng muhim ishni qo'ying va birinchisini soat 11 gacha bajaring.");}
+  const sl=avg(a.sl);if(sl!=null)add(sl>=T.sleep?"ok":sl>=T.sleep-1?"warn":"bad",`Uyqu o'rtacha ${f1(sl)} soat (maqsad ${T.sleep}+)`,
+    sl>=T.sleep?"Yetarli uyqu energiyani ushlab turadi.":"Uxlash vaqtini har kuni bir xil qiling, yotishdan 30 daqiqa oldin ekranni o'chiring.");
+  if(a.ex.length){if(span===1){const m=a.ex[0];add(m>=T.exerciseMin?"ok":"bad",`Mashq: ${m} daqiqa`,m>=T.exerciseMin?"Maqsad bajarildi.":`Kamida ${T.exerciseMin} daqiqa harakat qiling, hatto yurish ham hisoblanadi.`);}
+    else{const s=a.ex.filter(x=>x>=T.exerciseMin).length/a.ex.length;add(s>=T.exerciseDaysShare?"ok":s>=T.exerciseDaysShare-.2?"warn":"bad",`${Math.round(s*100)}% kunda ${T.exerciseMin}+ daqiqa mashq`,s>=T.exerciseDaysShare?"Mashq odati barqaror.":"Mashqni belgilangan soatga qo'ying (masalan, ishdan keyin darrov) va haftasiga 3 kun bilan boshlang.");}}
+  const st=avg(a.st);if(st!=null)add(st>=T.steps?"ok":st>=T.steps*.7?"warn":"bad",`Qadam o'rtacha ${nf(st)} (maqsad ${nf(T.steps)})`,st>=T.steps?"A'lo.":"Qisqa yurishlar qo'shing: tushlikdan keyin 15 daqiqa va telefon qo'ng'iroqlarini yurib gaplashing.");
+  const ph=avg(a.ph),wk=avg(a.wk);
+  if(ph!=null){const bad=ph>T.phoneMax||(wk!=null&&ph>wk);add(bad?(ph>T.phoneMax*1.5?"bad":"warn"):"ok",`Telefon/bekor vaqt: kuniga ${f1(ph)} soat (chegara ${T.phoneMax})`,
+    bad?"Bu vaqt maqsadlaringizdan olinyapti. Ilovalarga kunlik limit qo'ying va ish vaqtida telefonni boshqa xonada qoldiring.":"Nazorat ostida.");}
+  if(a.spent+a.saved>0){const r=a.saved/(a.spent+a.saved);add(r>=T.saveRate?"ok":r>=T.saveRate/2?"warn":"bad",`Jamg'arma ulushi ${Math.round(r*100)}% (maqsad ${Math.round(T.saveRate*100)}%)`,
+    r>=T.saveRate?"Moliya rejasi yo'lida.":"Maosh tushgan kuni jamg'armaga avtomatik o'tkazma qo'ying, qolganiga yashang.");}
+  if(a.tracked>0){const top=CATS.slice().sort((x,y)=>a.h[y[0]]-a.h[x[0]])[0];const sh=a.h[top[0]]/a.tracked;
+    const lost=(a.h.telefon+a.h.boshqa)/a.tracked;
+    add(lost>.3?"warn":"ok",`Eng ko'p vaqt: ${top[1]} (${Math.round(sh*100)}%)`,lost>.3?`Telefon va "boshqa" jami ${Math.round(lost*100)}%. Shu soatlarning bir qismini o'qish yoki sportga o'tkazing.`:"Vaqt taqsimoti maqsadli ishlarga ketyapti.");}
+  const order={bad:0,warn:1,ok:2};return o.sort((x,y)=>order[x.l]-order[y.l]);
+}
+const insHTML=l=>`<div class="ins">${l.map(i=>`<div class="in ${i.l}"><div><b>${esc(i.t)}</b><span>${esc(i.d)}</span></div></div>`).join("")}</div>`;
+const tile=(v,l)=>`<div class="tile"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+function timeBars(h){const t=Object.values(h).reduce((s,x)=>s+x,0);if(!t)return '<p class="empty">Vaqt kiritilmagan.</p>';
+  return CATS.slice().sort((a,b)=>h[b[0]]-h[a[0]]).map(c=>`<div class="tb"><span>${c[1]}</span><div class="t"><i style="width:${h[c[0]]/t*100}%;background:${c[2]}"></i></div><span class="h">${f1(h[c[0]])} s · ${Math.round(h[c[0]]/t*100)}%</span></div>`).join("");}
+function kill(){charts.forEach(c=>c.destroy());charts=[];}
+function chart(id,cfg){const c=new Chart(document.getElementById(id),cfg);charts.push(c);}
+function baseOpts(extra){const mute=getComputedStyle(document.body).getPropertyValue("--mute"),line=getComputedStyle(document.body).getPropertyValue("--line");
+  return Object.assign({responsive:true,maintainAspectRatio:false,color:mute,plugins:{legend:{labels:{color:mute,boxWidth:12}}},scales:{x:{ticks:{color:mute,maxTicksLimit:12},grid:{display:false}},y:{ticks:{color:mute},grid:{color:line}}}},extra||{});}
+
+function renderDay(){
+  const k=$("#pDay").value,e=D[k];
+  if(!e){$("#view").innerHTML=`<div class="card empty">${k} kuni uchun ma'lumot yo'q.</div>`;return;}
+  const tasks=e.tasks||[],done=new Set(e.bajarildi||[]);
+  const a=agg([k]);
+  $("#view").innerHTML=`
+  <div class="tiles">${tile(tasks.length?`${[...done].filter(i=>i<=tasks.length).length}/${tasks.length}`:"-","Bajarilgan ishlar")}${tile(e.mashq!=null?e.mashq+" daq":"-","Mashq")}${tile(e.uyqu!=null?f1(e.uyqu)+" s":"-","Uyqu")}${tile(e.qadam!=null?nf(e.qadam):"-","Qadam")}${tile(e.xarajat!=null?nf(e.xarajat):"-","Xarajat, so'm")}${tile(e.jamgarma!=null?nf(e.jamgarma):"-","Jamg'arma, so'm")}</div>
+  <h2>Maslahatlar</h2>${insHTML(insights(a,1))}
+  <div class="grid2"><div><h2>Bugungi ishlar</h2><div class="card">${tasks.length?tasks.map((t,i)=>`<div class="task"><span class="s ${done.has(i+1)?"y":"n"}">${done.has(i+1)?"Bajarildi":"Bajarilmadi"}</span><span>${esc(t)}</span></div>`).join(""):'<span class="empty">Ertalab ish kiritilmagan.</span>'}</div>
+  <h2>Nimaga erishdim</h2><div class="card">${e.yutuq?esc(e.yutuq):'<span class="empty">Yozilmagan</span>'}</div>
+  <h2>Nima xalaqit berdi</h2><div class="card">${e.qiyin?esc(e.qiyin):'<span class="empty">Yozilmagan</span>'}</div></div>
+  <div><h2>Vaqt qayerga ketdi</h2><div class="card">${timeBars(a.h)}</div></div></div>`;
+}
+function monthView(keys,span,title){
+  const a=agg(keys);
+  const undone=[];keys.slice().reverse().forEach(k=>{const e=D[k];(e.tasks||[]).forEach((t,i)=>{if(!(e.bajarildi||[]).includes(i+1))undone.push(k.slice(5)+" "+t);});});
+  const hard=keys.slice().reverse().filter(k=>D[k].qiyin).slice(0,6).map(k=>k.slice(5)+": "+D[k].qiyin);
+  const wins=keys.slice().reverse().filter(k=>D[k].yutuq).slice(0,6).map(k=>k.slice(5)+": "+D[k].yutuq);
+  const li=l=>l.length?`<ul class="plain">${l.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:'<span class="empty">Yo\'q</span>';
+  $("#view").innerHTML=`
+  <div class="tiles">${tile(`${a.n}/${span}`,"Hisobot kunlari")}${tile(a.tTotal?Math.round(a.tDone/a.tTotal*100)+"%":"-","Ishlar bajarilishi")}${tile(avg(a.sl)!=null?f1(avg(a.sl))+" s":"-","O'rtacha uyqu")}${tile(a.ex.length?Math.round(a.ex.filter(x=>x>=CFG.exerciseMin).length/a.ex.length*100)+"%":"-","Mashq qilingan kunlar")}${tile(nf(a.spent),"Jami xarajat")}${tile(nf(a.saved),"Jami jamg'arma")}</div>
+  <h2>Qayerda orqada qoldim va nima qilish kerak</h2>${insHTML(insights(a,span))}
+  <div class="grid2"><div><h2>${title}: ishlar bajarilishi, %</h2><div class="card chart"><canvas id="c1"></canvas></div></div>
+  <div><h2>Vaqt qayerga ketdi</h2><div class="card">${timeBars(a.h)}</div></div></div>
+  <h2>Soatlar bo'yicha taqsimot</h2><div class="card chart"><canvas id="c2"></canvas></div>
+  <div class="grid2"><div><h2>Bajarilmagan ishlar (oxirgilari)</h2><div class="card">${li(undone.slice(0,8))}</div></div>
+  <div><h2>Qiyinchiliklar</h2><div class="card">${li(hard)}</div></div></div>
+  <h2>Yutuqlar</h2><div class="card">${li(wins)}</div>`;
+  const labels=keys.map(k=>k.slice(8)),map=keys.map(k=>{const e=D[k];return e.tasks&&e.tasks.length?Math.round((e.bajarildi||[]).filter(i=>i<=e.tasks.length).length/e.tasks.length*100):null;});
+  chart("c1",{type:"line",data:{labels,datasets:[{label:"Bajarilish %",data:map,borderColor:"#2a6fdb",backgroundColor:"#2a6fdb",tension:.25,spanGaps:true,pointRadius:2}]},options:baseOpts({scales:{y:{min:0,max:100,ticks:{color:getComputedStyle(document.body).getPropertyValue("--mute")},grid:{color:getComputedStyle(document.body).getPropertyValue("--line")}},x:{ticks:{maxTicksLimit:10},grid:{display:false}}}})});
+  chart("c2",{type:"bar",data:{labels,datasets:CATS.map(c=>({label:c[1],data:keys.map(k=>+D[k][c[0]]||0),backgroundColor:c[2]}))},options:baseOpts({scales:{x:{stacked:true,grid:{display:false},ticks:{maxTicksLimit:12}},y:{stacked:true,title:{display:true,text:"soat"}}}})});
+}
+function renderMonth(){
+  const p=$("#pMonth").value,keys=days(p);
+  const [y,m]=p.split("-").map(Number),span=new Date(y,m,0).getDate();
+  const last=Object.keys(D).sort().pop(),cut=last.startsWith(p)?+last.slice(8):span;
+  monthView(keys,cut,MONTHS[m-1]);
+}
+function renderYear(){
+  const y=$("#pYear").value,keys=days(y),a=agg(keys);
+  const cur=Object.keys(D).sort().pop(),monthsN=cur.startsWith(y)?+cur.slice(5,7):12;
+  const rows=[];for(let m=1;m<=monthsN;m++){const p=y+"-"+String(m).padStart(2,"0"),ks=days(p);rows.push({m,ks,a:agg(ks)});}
+  const span=rows.reduce((s,r)=>s+(r.m===monthsN&&cur.startsWith(y)?+cur.slice(8):new Date(+y,r.m,0).getDate()),0);
+  $("#view").innerHTML=`
+  <div class="tiles">${tile(`${a.n}/${span}`,"Hisobot kunlari")}${tile(a.tTotal?Math.round(a.tDone/a.tTotal*100)+"%":"-","Ishlar bajarilishi")}${tile(avg(a.sl)!=null?f1(avg(a.sl))+" s":"-","O'rtacha uyqu")}${tile(nf(a.tracked)+" s","Hisoblangan soatlar")}${tile(nf(a.spent),"Jami xarajat")}${tile(nf(a.saved),"Jami jamg'arma")}</div>
+  <h2>Yil bo'yicha xulosa va maslahatlar</h2>${insHTML(insights(a,span))}
+  <div class="grid2"><div><h2>Oylar bo'yicha bajarilish va uyqu</h2><div class="card chart"><canvas id="y1"></canvas></div></div>
+  <div><h2>Xarajat va jamg'arma, so'm</h2><div class="card chart"><canvas id="y2"></canvas></div></div></div>
+  <h2>Soatlar oylar bo'yicha</h2><div class="card chart"><canvas id="y3"></canvas></div>
+  <h2>Oylar jadvali</h2><div class="card" style="overflow:auto"><table><tr><th>Oy</th><th>Kunlar</th><th>Bajarilish</th><th>Uyqu</th><th>Mashq kunlari</th><th>Qadam</th></tr>
+  ${rows.map(r=>`<tr><td>${MONTHS[r.m-1]}</td><td>${r.a.n}</td><td>${r.a.tTotal?Math.round(r.a.tDone/r.a.tTotal*100)+"%":"-"}</td><td>${avg(r.a.sl)!=null?f1(avg(r.a.sl)):"-"}</td><td>${r.a.ex.length?Math.round(r.a.ex.filter(x=>x>=CFG.exerciseMin).length/r.a.ex.length*100)+"%":"-"}</td><td>${avg(r.a.st)!=null?nf(avg(r.a.st)):"-"}</td></tr>`).join("")}</table></div>`;
+  const SH=["Yan","Fev","Mar","Apr","May","Iyn","Iyl","Avg","Sen","Okt","Noy","Dek"],lab=rows.map(r=>SH[r.m-1]);
+  chart("y1",{type:"line",data:{labels:lab,datasets:[{label:"Bajarilish %",data:rows.map(r=>r.a.tTotal?Math.round(r.a.tDone/r.a.tTotal*100):null),borderColor:"#2a6fdb",backgroundColor:"#2a6fdb",yAxisID:"y",tension:.25},{label:"Uyqu, soat",data:rows.map(r=>avg(r.a.sl)),borderColor:"#7b4fd6",backgroundColor:"#7b4fd6",yAxisID:"y2",tension:.25}]},options:baseOpts({scales:{y:{min:0,max:100},y2:{position:"right",min:4,max:10,grid:{display:false}},x:{grid:{display:false}}}})});
+  chart("y2",{type:"bar",data:{labels:lab,datasets:[{label:"Xarajat",data:rows.map(r=>r.a.spent),backgroundColor:"#d6455d"},{label:"Jamg'arma",data:rows.map(r=>r.a.saved),backgroundColor:"#1a9e6e"}]},options:baseOpts()});
+  chart("y3",{type:"bar",data:{labels:lab,datasets:CATS.map(c=>({label:c[1],data:rows.map(r=>Math.round(r.a.h[c[0]])),backgroundColor:c[2]}))},options:baseOpts({scales:{x:{stacked:true,grid:{display:false}},y:{stacked:true,title:{display:true,text:"soat"}}}})});
+}
+function render(){kill();({day:renderDay,month:renderMonth,year:renderYear})[view]();}
+function start(){
+  const keys=Object.keys(D).sort(),last=keys[keys.length-1];
+  $("#sub").textContent=`Oxirgi hisobot: ${last||"yo'q"} · jami ${keys.length} kun`;
+  $("#banner").innerHTML=demo?'<div class="banner">Bu namuna ma\'lumot. Telegram botdan birinchi hisobot kelgach, o\'zingizning raqamlaringiz chiqadi.</div>':"";
+  $("#pDay").value=last;$("#pMonth").value=last.slice(0,7);
+  const ys=[...new Set(keys.map(k=>k.slice(0,4)))];$("#pYear").innerHTML=ys.map(y=>`<option>${y}</option>`).join("");$("#pYear").value=last.slice(0,4);
+  render();
+}
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{view=b.dataset.v;document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x===b));
+  $("#pDay").hidden=view!=="day";$("#pMonth").hidden=view!=="month";$("#pYear").hidden=view!=="year";render();});
+["#pDay","#pMonth","#pYear"].forEach(s=>$(s).onchange=render);
+load();
+</script>
+</body>
+</html>

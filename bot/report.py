@@ -149,59 +149,107 @@ def time_bars(h):
     return "\n".join(rows)
 
 
-# ---------- matnli hisobotlar ----------
+# ---------- matnli hisobotlar (HTML) ----------
+WEEKDAYS = ["Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba", "Yakshanba"]
+LINE = "━━━━━━━━━━━━━━"
+
+
+def esc(s):
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def bar(p, n=10):
+    k = max(0, min(n, round(p * n)))
+    return "▰" * k + "▱" * (n - k)
+
+
+def streak(entries, day):
+    """Necha kun ketma-ket hisobot to'ldirilgan (day dan orqaga)."""
+    d = date.fromisoformat(day)
+    n = 0
+    while True:
+        e = entries.get(str(d))
+        if not e or not any(k in e for k in ("bajarildi", "uyqu", "mashq", "qadam", "ish")):
+            break
+        n += 1
+        d -= timedelta(days=1)
+    return n
+
+
+def day_title(day):
+    d = date.fromisoformat(day)
+    return f"{d.day}-{MONTHS[d.month - 1].lower()}, {WEEKDAYS[d.weekday()].lower()}"
+
+
 def day_report(entries, day):
     e = entries.get(day)
     if not e:
         return f"{day} uchun ma'lumot yo'q."
     tasks = e.get("tasks", [])
     done = set(e.get("bajarildi", []))
-    L = [f"📊 {day} kuni natijasi", ""]
+    L = [f"📅 <b>{day_title(day)}</b>", LINE]
     if tasks:
-        L.append(f"Ishlar: {done_count(e)}/{len(tasks)} bajarildi")
-        L += [f"{'✓' if i in done else '✗'} {t}" for i, t in enumerate(tasks, 1)]
+        dc = done_count(e)
+        L.append(f"🎯 <b>Ishlar</b>  {bar(dc / len(tasks))}  {dc}/{len(tasks)}")
+        L += [f"{'✅' if i in done else '▫️'} {esc(t)}" for i, t in enumerate(tasks, 1)]
         L.append("")
-    stats = []
-    for key, label, fmt in (("mashq", "Mashq", lambda v: f"{f1(v)} daq"), ("uyqu", "Uyqu", lambda v: f"{f1(v)} s"),
-                            ("qadam", "Qadam", nf), ("xarajat", "Xarajat", nf), ("jamgarma", "Jamg'arma", nf)):
-        if e.get(key) is not None:
-            stats.append(f"{label}: {fmt(e[key])}")
-    if stats:
-        L.append(" | ".join(stats))
+    body = []
+    if e.get("uyqu") is not None:
+        body.append(f"😴 {f1(e['uyqu'])} s")
+    if e.get("mashq") is not None:
+        body.append(f"🏃 {f1(e['mashq'])} daq")
+    if e.get("qadam") is not None:
+        body.append(f"👟 {nf(e['qadam'])}")
+    if body:
+        L.append("  ·  ".join(body))
+    money = []
+    if e.get("xarajat") is not None:
+        money.append(f"💸 {nf(e['xarajat'])}")
+    if e.get("jamgarma") is not None:
+        money.append(f"🏦 {nf(e['jamgarma'])}")
+    if money:
+        L.append("  ·  ".join(money))
+    if body or money:
         L.append("")
     if sum(e.get(c[0], 0) or 0 for c in CATS):
-        L.append("Vaqt qayerga ketdi:")
-        L.append(time_bars({c[0]: e.get(c[0], 0) or 0 for c in CATS}))
-        L.append("")
+        L += ["⏱ <b>Vaqt qayerga ketdi</b>",
+              "<pre>" + esc(time_bars({c[0]: e.get(c[0], 0) or 0 for c in CATS})) + "</pre>"]
     if e.get("yutuq"):
-        L.append(f"Erishdim: {e['yutuq']}")
+        L.append(f"🏆 {esc(e['yutuq'])}")
     if e.get("qiyin"):
-        L.append(f"Xalaqit berdi: {e['qiyin']}")
-    L += ["", "Maslahatlar:", insight_text(insights(agg(entries, [day]), 1))]
+        L.append(f"🚧 {esc(e['qiyin'])}")
+    st = streak(entries, day)
+    if st >= 2:
+        L += ["", f"🔥 <b>{st} kun ketma-ket</b> hisobot to'ldiryapsiz"]
+    L += ["", "💡 <b>Maslahat</b>", esc(insight_text(insights(agg(entries, [day]), 1)))]
     return "\n".join(L).strip()
 
 
 def period_report(entries, keys, span, title):
     a = agg(entries, keys)
-    L = [f"📊 {title}", ""]
-    tiles = [f"Hisobot kunlari: {a['n']}/{span}"]
+    L = [f"📊 <b>{esc(title)}</b>", LINE]
+    L.append(f"🗓 Hisobot kunlari  {bar(a['n'] / span if span else 0)}  {a['n']}/{span}")
     if a["tt"]:
-        tiles.append(f"Ishlar bajarilishi: {round(a['td'] / a['tt'] * 100)}%")
+        r = a["td"] / a["tt"]
+        L.append(f"🎯 Ishlar bajarilishi  {bar(r)}  {round(r * 100)}%")
+    extra = []
     if a["sl"]:
-        tiles.append(f"Uyqu: {f1(avg(a['sl']))} s")
+        extra.append(f"😴 {f1(avg(a['sl']))} s")
     if a["st"]:
-        tiles.append(f"Qadam: {nf(avg(a['st']))}")
-    tiles.append(f"Xarajat: {nf(a['spent'])} | Jamg'arma: {nf(a['saved'])}")
-    L += tiles + ["", "Vaqt qayerga ketdi:", time_bars(a["h"]), ""]
+        extra.append(f"👟 {nf(avg(a['st']))}")
+    if extra:
+        L.append("  ·  ".join(extra))
+    L.append(f"💸 {nf(a['spent'])}  ·  🏦 {nf(a['saved'])}")
+    L += ["", "⏱ <b>Vaqt qayerga ketdi</b>", "<pre>" + esc(time_bars(a["h"])) + "</pre>"]
     undone = [f"{k[5:]} {t}" for k in reversed(keys)
               for i, t in enumerate(entries[k].get("tasks", []), 1)
               if i not in entries[k].get("bajarildi", [])][:6]
     if undone:
-        L += ["Bajarilmagan ishlar (oxirgilari):"] + [f"- {u}" for u in undone] + [""]
+        L += ["⏳ <b>Bajarilmagan ishlar</b>"] + [f"▫️ {esc(u)}" for u in undone] + [""]
     hard = [f"{k[5:]}: {entries[k]['qiyin']}" for k in reversed(keys) if entries[k].get("qiyin")][:4]
     if hard:
-        L += ["Xalaqit bergan narsalar:"] + [f"- {h}" for h in hard] + [""]
-    L += ["Qayerda orqada qoldim va nima qilish kerak:", insight_text(insights(a, span))]
+        L += ["🚧 <b>Xalaqit bergan narsalar</b>"] + [f"▫️ {esc(h)}" for h in hard] + [""]
+    L += ["💡 <b>Qayerda orqada qoldim va nima qilish kerak</b>", "", esc(insight_text(insights(a, span)))]
     return "\n".join(L).strip()
 
 

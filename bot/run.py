@@ -244,6 +244,8 @@ FORM = [
 
 import hashlib as _h
 
+DEFAULTS = {"mashq": 30, "uyqu": 7, "qadam": 8000, "xarajat": 0, "jamgarma": 0,
+            "ish": 6, "oqish": 1, "sport": 0, "oila": 2, "telefon": 2, "boshqa": 1}
 YUTUQ = ["Rejani bajardim", "Yangi narsa o'rgandim", "Sog'lom kun bo'ldi", "Pul tejadim", "Muhim ish tugadi"]
 QIYIN = ["Charchoq", "Vaqt yetmadi", "Telefon chalg'itdi", "Kayfiyat yo'q", "Kutilmagan ish"]
 
@@ -281,7 +283,8 @@ def plan_markup(day, entries):
     tasks = entries.get(day, {}).get("tasks", [])
     rows = [[{"text": ("✅ " if t in tasks else "⬜ ") + t, "callback_data": f"m:{day}:{hid(t)}"}]
             for t in plan_lib(day, entries)]
-    rows.append([{"text": "💾 Tasdiqlash", "callback_data": f"p:{day}"}])
+    rows.append([{"text": "🔁 Kechagi reja", "callback_data": f"q:{day}:copy"},
+                 {"text": "💾 Tasdiqlash", "callback_data": f"p:{day}"}])
     return {"inline_keyboard": rows}
 
 
@@ -316,12 +319,14 @@ def form_text(day, entries):
 
 def form_markup(day, entries):
     e = entries.get(day, {})
-    rows = []
+    rows = [[{"text": "⚡ Odatiy kun (tez to'ldirish)", "callback_data": f"q:{day}:def"}]]
     tasks = e.get("tasks", [])
     done = set(e.get("bajarildi", []))
     if tasks:
         rows.append([{"text": ("✅" if i in done else "⬜") + f" {i}-ish", "callback_data": f"t:{day}:{i}"}
                      for i in range(1, len(tasks) + 1)])
+        rows.append([{"text": "✅ Hammasi bajarildi", "callback_data": f"q:{day}:all"},
+                     {"text": "⬜ Tozalash", "callback_data": f"q:{day}:none"}])
     for field, name, opts in FORM:
         cur = e.get(field)
         label = f"{name}: {cur:g}" if cur is not None else name
@@ -363,7 +368,7 @@ def send_period(chat, entries, keys, span, title, mode):
         send_photo(chat, report.chart_png(entries, keys, title, mode), title)
     except Exception as e:  # rasm bo'lmasa ham matn boradi
         print("Rasm yuborilmadi:", type(e).__name__)
-    send(chat, report.period_report(entries, keys, span, title))
+    send(chat, report.period_report(entries, keys, span, title), html=True)
 
 
 def send_dashboard(chat, entries, kind, arg=""):
@@ -372,7 +377,7 @@ def send_dashboard(chat, entries, kind, arg=""):
         day = arg if re.fullmatch(r"\d{4}-\d{2}-\d{2}", arg) else str(today)
         if day not in entries and not arg and entries:
             day = max(entries)
-        send(chat, report.day_report(entries, day))
+        send(chat, report.day_report(entries, day), html=True)
         return
     keys, span, title, mode = report.period(entries, kind, today)
     send_period(chat, entries, keys, span, title, mode)
@@ -426,7 +431,7 @@ def handle(msg, state, entries):
         recompute_text(e)
         note = f" Raqam kutilgan: {', '.join(bad)}." if bad else ""
         send(chat, summary(day, entries[day]) + note)
-        send(chat, report.day_report(entries, day))
+        send(chat, report.day_report(entries, day), html=True)
     elif prompt.get("kind") == "morning":
         day = prompt.get("date", today)
         tasks = parse_tasks(text)
@@ -478,6 +483,33 @@ def handle_cb(cb, state, entries, touched):
         sel.symmetric_difference_update({i})
         e[key + "_t"] = sorted(sel)
         recompute_text(e)
+    elif parts[0] == "q" and len(parts) == 3:
+        n = len(e.get("tasks", []))
+        if parts[2] == "all":
+            e["bajarildi"] = list(range(1, n + 1))
+        elif parts[2] == "none":
+            e["bajarildi"] = []
+        elif parts[2] == "def":
+            d = load(ROOT / "docs" / "config.json", {}).get("defaults", DEFAULTS)
+            for k, v in d.items():
+                e.setdefault(k, v)
+        elif parts[2] == "copy":
+            y = entries.get(prev_day(day), {}).get("tasks", [])
+            cur = e.setdefault("tasks", [])
+            cur.extend(t for t in y if t not in cur)
+            del cur[5:]
+            touched[(chat, msg.get("message_id"))] = (day, "plan")
+            return
+        else:
+            return
+    elif parts[0] == "g" and len(parts) == 3:
+        if parts[2] == "plan":
+            send_plan(chat, day, entries)
+            state["prompt"] = {"kind": "morning", "date": day}
+        elif parts[2] == "form":
+            send_form(chat, day, entries)
+            state["prompt"] = {"kind": "evening", "date": day}
+        return
     elif parts[0] == "m" and len(parts) == 3:
         tasks = e.setdefault("tasks", [])
         t = next((x for x in plan_lib(day, entries) if hid(x) == parts[2]), None)
@@ -519,7 +551,7 @@ def finish_cb(touched, entries):
                  or "(hech narsa tanlanmadi)") + "\n\nKechqurun 21:00 da natijani belgilaysiz.", markup=MENU)
         elif save is True:
             send(chat, summary(day, entries.get(day, {})))
-            send(chat, report.day_report(entries, day), markup=MENU)
+            send(chat, report.day_report(entries, day), html=True, markup=MENU)
 
 
 def poll(state, entries):

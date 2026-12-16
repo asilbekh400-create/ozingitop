@@ -14,5 +14,47 @@
     "Moliya hisobini yuritish",
     "Oila bilan vaqt",
     "Yangi ko'nikma o'rganish"
+  ],
+  "habits": [
+    {
+      "n": "Erta turish 05:00 ⏰",
+      "g": 25
+    },
+    {
+      "n": "Sport / mashq 💪",
+      "g": 20
+    },
+    {
+      "n": "O'qish / o'rganish 📖",
+      "g": 25
+    },
+    {
+      "n": "Kunni rejalashtirish 🗓",
+      "g": 28
+    },
+    {
+      "n": "Xarajatlarni yozish 💰",
+      "g": 28
+    },
+    {
+      "n": "Asosiy loyiha ustida ish 🎯",
+      "g": 22
+    },
+    {
+      "n": "Zararli odatsiz kun 🚫",
+      "g": 25
+    },
+    {
+      "n": "Telefon / tarmoq detoksi 📵",
+      "g": 20
+    },
+    {
+      "n": "Kundalik yozish / maqsadlar 📝",
+      "g": 25
+    },
+    {
+      "n": "Sovuq dush 🚿",
+      "g": 20
+    }
   ]
 }

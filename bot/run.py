@@ -132,7 +132,7 @@ def tg(method, **params):
 
 
 MENU = {"keyboard": [["📅 Bugun", "📊 Hafta"], ["📈 Oy", "🗓 Yil"],
-                     ["📝 Kechki hisobot", "🗓 Bugungi reja"]],
+                     ["📝 Kechki hisobot", "🗓 Bugungi reja"], ["🌱 Odatlar"]],
         "resize_keyboard": True, "is_persistent": True}
 
 
@@ -344,6 +344,29 @@ def form_markup(day, entries):
     return {"inline_keyboard": rows}
 
 
+def habit_text(day, entries):
+    H = report.habits()
+    n = len(entries.get(day, {}).get("odat", []))
+    return (f"<b>🌱 Odatlar, {day}</b>\n\nBugun bajarganlaringizni bosing, so'ng <b>Saqlash</b>.\n\n"
+            f"{report.bar(n / len(H) if H else 0)}  {n}/{len(H)}")
+
+
+def habit_markup(day, entries):
+    H = report.habits()
+    done = set(entries.get(day, {}).get("odat", []))
+    btns = [{"text": ("✅ " if i in done else "⬜ ") + h["n"], "callback_data": f"h:{day}:{i}"}
+            for i, h in enumerate(H, 1)]
+    rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    rows.append([{"text": "✅ Hammasi", "callback_data": f"hq:{day}:all"},
+                 {"text": "⬜ Tozalash", "callback_data": f"hq:{day}:none"}])
+    rows.append([{"text": "💾 Saqlash", "callback_data": f"hs:{day}"}])
+    return {"inline_keyboard": rows}
+
+
+def send_habits(chat, day, entries):
+    send(chat, habit_text(day, entries), html=True, markup=habit_markup(day, entries))
+
+
 def send_form(chat, day, entries):
     send(chat, form_text(day, entries), html=True, markup=form_markup(day, entries))
 
@@ -410,6 +433,9 @@ def handle(msg, state, entries):
         send_form(chat, today, entries)
         state["prompt"] = {"kind": "evening", "date": today}
         return
+    if word == "odatlar":
+        send_habits(chat, today, entries)
+        return
     if word in ("bugungireja", "ertalabkiishlar"):
         send_plan(chat, today, entries)
         state["prompt"] = {"kind": "morning", "date": today}
@@ -454,7 +480,7 @@ def handle_cb(cb, state, entries, touched):
     if chat is None or chat != state["chat_id"]:
         return
     parts = cb.get("data", "").split(":")
-    if parts[0] == "n" or len(parts) < 3 and parts[0] not in ("s", "p"):
+    if parts[0] == "n" or len(parts) < 3 and parts[0] not in ("s", "p", "hs"):
         return
     day = parts[1]
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
@@ -483,6 +509,23 @@ def handle_cb(cb, state, entries, touched):
         sel.symmetric_difference_update({i})
         e[key + "_t"] = sorted(sel)
         recompute_text(e)
+    elif parts[0] == "h" and len(parts) == 3 and parts[2].isdigit():
+        i = int(parts[2])
+        if not 1 <= i <= len(report.habits()):
+            return
+        sel = set(e.get("odat", []))
+        sel.symmetric_difference_update({i})
+        e["odat"] = sorted(sel)
+        touched[(chat, msg.get("message_id"))] = (day, "habits")
+        return
+    elif parts[0] == "hq" and len(parts) == 3:
+        e["odat"] = list(range(1, len(report.habits()) + 1)) if parts[2] == "all" else []
+        touched[(chat, msg.get("message_id"))] = (day, "habits")
+        return
+    elif parts[0] == "hs":
+        e.setdefault("odat", e.get("odat", []))
+        touched[(chat, msg.get("message_id"))] = (day, "habits_ok")
+        return
     elif parts[0] == "q" and len(parts) == 3:
         n = len(e.get("tasks", []))
         if parts[2] == "all":
@@ -538,14 +581,17 @@ def handle_cb(cb, state, entries, touched):
 def finish_cb(touched, entries):
     for (chat, mid), (day, save) in touched.items():
         plan = save in ("plan", "plan_ok")
+        hab = save in ("habits", "habits_ok")
         if mid is not None:
             try:
-                tg("editMessageText", chat_id=chat, message_id=mid,
-                   text=(plan_text if plan else form_text)(day, entries), parse_mode="HTML",
-                   reply_markup=(plan_markup if plan else form_markup)(day, entries))
+                tf, mf = (plan_text, plan_markup) if plan else (habit_text, habit_markup) if hab else (form_text, form_markup)
+                tg("editMessageText", chat_id=chat, message_id=mid, text=tf(day, entries),
+                   parse_mode="HTML", reply_markup=mf(day, entries))
             except Exception as e:  # o'zgarmagan xabar ham xato beradi
                 print("Forma yangilanmadi:", type(e).__name__)
-        if save == "plan_ok":
+        if save == "habits_ok":
+            send(chat, report.day_report(entries, day), html=True, markup=MENU)
+        elif save == "plan_ok":
             tasks = entries.get(day, {}).get("tasks", [])
             send(chat, "Reja saqlandi. Bugungi ishlar:\n" + ("\n".join(f"{i}. {t}" for i, t in enumerate(tasks, 1))
                  or "(hech narsa tanlanmadi)") + "\n\nKechqurun 21:00 da natijani belgilaysiz.", markup=MENU)
@@ -600,10 +646,11 @@ def main():
         state["prompt"] = {"kind": "morning", "date": day}
     elif chat and mode == "evening":
         send_form(chat, day, entries)
+        send_habits(chat, day, entries)
         state["prompt"] = {"kind": "evening", "date": day}
-    if chat and state.get("kb") != 2:   # doimiy tugmalarni bir marta yoqamiz
+    if chat and state.get("kb") != 3:   # doimiy tugmalarni bir marta yoqamiz
         send(chat, "Endi hamma narsa tugmalarda. Pastdagi menyudan tanlang.", markup=MENU)
-        state["kb"] = 2
+        state["kb"] = 3
     if json.dumps(entries, sort_keys=True) != before:  # o'zgarmasa, qayta shifrlamaymiz
         save_entries(entries, salt)
     dump(STATE, state)

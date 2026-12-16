@@ -154,6 +154,27 @@ WEEKDAYS = ["Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba",
 LINE = "━━━━━━━━━━━━━━"
 
 
+def habits():
+    try:
+        return json.loads((Path(__file__).resolve().parent.parent / "docs" / "config.json")
+                          .read_text(encoding="utf-8")).get("habits", [])
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
+
+
+def habit_lines(entries, keys, span):
+    H = habits()
+    if not H or not any(entries[k].get("odat") for k in keys):
+        return []
+    L = ["🌱 <b>Odatlar</b>"]
+    for i, h in enumerate(H, 1):
+        n = sum(1 for k in keys if i in entries[k].get("odat", []))
+        goal = min(h["g"], span) if span <= 31 else h["g"] * round(span / 30.4)
+        L.append(f"{bar(min(1, n / goal) if goal else 0, 8)} {n}/{goal}  {esc(h['n'])}")
+    L.append("")
+    return L
+
+
 def esc(s):
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -211,6 +232,9 @@ def day_report(entries, day):
         L.append("  ·  ".join(money))
     if body or money:
         L.append("")
+    if e.get("odat") is not None and habits():
+        nh = len(habits())
+        L += [f"🌱 <b>Odatlar</b>  {bar(len(e['odat']) / nh)}  {len(e['odat'])}/{nh}", ""]
     if sum(e.get(c[0], 0) or 0 for c in CATS):
         L += ["⏱ <b>Vaqt qayerga ketdi</b>",
               "<pre>" + esc(time_bars({c[0]: e.get(c[0], 0) or 0 for c in CATS})) + "</pre>"]
@@ -240,7 +264,8 @@ def period_report(entries, keys, span, title):
     if extra:
         L.append("  ·  ".join(extra))
     L.append(f"💸 {nf(a['spent'])}  ·  🏦 {nf(a['saved'])}")
-    L += ["", "⏱ <b>Vaqt qayerga ketdi</b>", "<pre>" + esc(time_bars(a["h"])) + "</pre>"]
+    L += [""] + habit_lines(entries, keys, span)
+    L += ["⏱ <b>Vaqt qayerga ketdi</b>", "<pre>" + esc(time_bars(a["h"])) + "</pre>"]
     undone = [f"{k[5:]} {t}" for k in reversed(keys)
               for i, t in enumerate(entries[k].get("tasks", []), 1)
               if i not in entries[k].get("bajarildi", [])][:6]

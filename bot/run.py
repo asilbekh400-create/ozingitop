@@ -131,11 +131,18 @@ def tg(method, **params):
     return resp["result"]
 
 
-def send(chat_id, text, html=False):
+MENU = {"keyboard": [["📅 Bugun", "📊 Hafta"], ["📈 Oy", "🗓 Yil"],
+                     ["📝 Kechki hisobot", "✍️ Ertalabki ishlar"]],
+        "resize_keyboard": True, "is_persistent": True}
+
+
+def send(chat_id, text, html=False, markup=None):
     p = {"chat_id": chat_id, "text": text}
     if html:
         p["parse_mode"] = "HTML"
-    tg("sendMessage", **p)
+    if markup:
+        p["reply_markup"] = markup
+    return tg("sendMessage", **p)
 
 
 def send_photo(chat_id, png, caption=""):
@@ -220,6 +227,61 @@ def evening_text(day, entries):
             f"<pre>{esc(TEMPLATE)}</pre>")
 
 
+FORM = [
+    ("mashq", "Mashq", [(0, "0"), (15, "15"), (30, "30"), (45, "45"), (60, "60")]),
+    ("uyqu", "Uyqu", [(5, "5"), (6, "6"), (7, "7"), (8, "8"), (9, "9")]),
+    ("qadam", "Qadam", [(3000, "3k"), (5000, "5k"), (8000, "8k"), (10000, "10k")]),
+    ("xarajat", "Xarajat", [(0, "0"), (50000, "50k"), (100000, "100k"), (200000, "200k")]),
+    ("jamgarma", "Jamg'arma", [(0, "0"), (20000, "20k"), (50000, "50k"), (100000, "100k")]),
+    ("ish", "Ish soat", [(0, "0"), (2, "2"), (4, "4"), (6, "6"), (8, "8")]),
+    ("oqish", "O'qish", [(0, "0"), (1, "1"), (2, "2"), (3, "3")]),
+    ("sport", "Sport", [(0, "0"), (1, "1"), (2, "2")]),
+    ("oila", "Oila", [(0, "0"), (1, "1"), (2, "2"), (3, "3")]),
+    ("telefon", "Telefon", [(0, "0"), (1, "1"), (2, "2"), (3, "3"), (4, "4")]),
+    ("boshqa", "Boshqa", [(0, "0"), (1, "1"), (2, "2"), (3, "3"), (4, "4")]),
+]
+
+
+def form_text(day, entries):
+    e = entries.get(day, {})
+    tasks = e.get("tasks", [])
+    lst = "\n".join(f"{i}. {esc(t)}" for i, t in enumerate(tasks, 1)) or "(ertalab ish kiritilmagan)"
+    done = set(e.get("bajarildi", []))
+    txt = (f"<b>Kechki hisobot, {day}</b>\n\nBugungi ishlar (bajarilganini bosing):\n{lst}\n\n"
+           "Pastdagi tugmalarni bosib chiqing, so'ng <b>Saqlash</b>. "
+           "Bosganlaringiz keyingi tekshiruvda belgilanadi (1-2 daqiqa), shoshilmasdan hammasini bosib chiqing.\n"
+           "Soatlar: ish, o'qish, sport, oila, telefon, boshqa.")
+    if e.get("yutuq") or e.get("qiyin"):
+        txt += f"\n\nYutuq: {esc(e.get('yutuq', '-'))}\nQiyin: {esc(e.get('qiyin', '-'))}"
+    else:
+        txt += ("\n\nMatn bilan: <code>yutuq: ...</code> va <code>qiyin: ...</code> yozing. "
+                "Boshqa raqam: <code>xarajat: 45000</code>.")
+    return txt
+
+
+def form_markup(day, entries):
+    e = entries.get(day, {})
+    rows = []
+    tasks = e.get("tasks", [])
+    done = set(e.get("bajarildi", []))
+    if tasks:
+        rows.append([{"text": ("✅" if i in done else "⬜") + f" {i}-ish", "callback_data": f"t:{day}:{i}"}
+                     for i in range(1, len(tasks) + 1)])
+    for field, name, opts in FORM:
+        cur = e.get(field)
+        label = f"{name}: {cur:g}" if cur is not None else name
+        row = [{"text": label, "callback_data": "n"}]
+        for val, lab in opts:
+            row.append({"text": ("✅" if cur == val else "") + lab, "callback_data": f"v:{day}:{field}:{val}"})
+        rows.append(row)
+    rows.append([{"text": "💾 Saqlash va natijani ko'rish", "callback_data": f"s:{day}"}])
+    return {"inline_keyboard": rows}
+
+
+def send_form(chat, day, entries):
+    send(chat, form_text(day, entries), html=True, markup=form_markup(day, entries))
+
+
 def summary(day, entry):
     parts = []
     tasks = entry.get("tasks", [])
@@ -271,16 +333,23 @@ def handle(msg, state, entries):
 
     prompt = state.get("prompt") or {}
     today = now().strftime("%Y-%m-%d")
-    if text.startswith("/start"):
+    word = re.sub(r"[^a-z]", "", re.sub(r"[ʻ’'`]", "", text.lower())) if not text.startswith("/") else ""
+    if text.startswith("/start") or word in ("yordam", "menu"):
         send(chat, "Salom! Har kuni 08:00 da ishlaringizni, 21:00 da kun hisobotini so'rayman. "
-                   "Dashboard shu yerning o'zida: /kun, /hafta, /oy, /yil. "
-                   "Javob bir necha daqiqa kechikishi mumkin.\n"
-                   "/shablon - kechki shablonni qayta olish")
+                   "Hamma narsa pastdagi tugmalarda: Bugun, Hafta, Oy, Yil hisobotlari, "
+                   "Kechki hisobot (tugmalar bilan) va Ertalabki ishlar. "
+                   "Javob 1-2 daqiqa kechikishi mumkin.", markup=MENU)
         return
-    if text.startswith("/shablon"):
-        send(chat, evening_text(today, entries), html=True)
+    if text.startswith("/shablon") or word == "kechkihisobot":
+        send_form(chat, today, entries)
+        state["prompt"] = {"kind": "evening", "date": today}
+        return
+    if word == "ertalabkiishlar":
+        send(chat, "Bugungi asosiy ishlaringizni yozing, har birini yangi qatordan.", markup=MENU)
+        state["prompt"] = {"kind": "morning", "date": today}
         return
     cmd = text.split()[0].split("@")[0].lstrip("/").lower() if text.startswith("/") else ""
+    cmd = {"bugun": "kun", "hafta": "hafta", "oy": "oy", "yil": "yil"}.get(word, cmd)
     if cmd in ("kun", "hafta", "oy", "yil"):
         send_dashboard(chat, entries, cmd, " ".join(text.split()[1:]))
         return
@@ -300,18 +369,80 @@ def handle(msg, state, entries):
             send(chat, "Saqlandi. Bugungi ishlar:\n" +
                  "\n".join(f"{i}. {t}" for i, t in enumerate(tasks, 1)))
     else:
-        send(chat, "Tushunmadim. Kechki shablon uchun /shablon yozing.")
+        send(chat, "Pastdagi tugmalardan foydalaning.", markup=MENU)
+
+
+def handle_cb(cb, state, entries, touched):
+    msg = cb.get("message") or {}
+    chat = (msg.get("chat") or {}).get("id")
+    try:
+        tg("answerCallbackQuery", callback_query_id=cb["id"])
+    except Exception:
+        pass  # eskirgan so'rov: jim o'tamiz
+    if chat is None or chat != state["chat_id"]:
+        return
+    parts = cb.get("data", "").split(":")
+    if parts[0] == "n" or len(parts) < 3 and parts[0] != "s":
+        return
+    day = parts[1]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        return
+    e = entries.setdefault(day, {})
+    if parts[0] == "v" and len(parts) == 4:
+        field = parts[2]
+        if field not in NUM_KEYS:
+            return
+        val = parse_num(parts[3])
+        if val is None:
+            return
+        if e.get(field) == val:
+            del e[field]       # qayta bosilsa belgi olinadi
+        else:
+            e[field] = val
+    elif parts[0] == "t":
+        done = set(e.get("bajarildi", []))
+        i = int(parts[2])
+        done.symmetric_difference_update({i})
+        e["bajarildi"] = sorted(done)
+    elif parts[0] == "s":
+        touched[(chat, msg.get("message_id"))] = (day, True)
+        return
+    else:
+        return
+    touched.setdefault((chat, msg.get("message_id")), (day, False))
+
+
+def finish_cb(touched, entries):
+    for (chat, mid), (day, save) in touched.items():
+        if mid is not None:
+            try:
+                tg("editMessageText", chat_id=chat, message_id=mid, text=form_text(day, entries),
+                   parse_mode="HTML", reply_markup=form_markup(day, entries))
+            except Exception as e:  # o'zgarmagan xabar ham xato beradi
+                print("Forma yangilanmadi:", type(e).__name__)
+        if save:
+            send(chat, summary(day, entries.get(day, {})))
+            send(chat, report.day_report(entries, day), markup=MENU)
 
 
 def poll(state, entries):
-    ups = tg("getUpdates", offset=state["offset"], timeout=0, allowed_updates=["message"])
+    ups = tg("getUpdates", offset=state["offset"], timeout=0,
+             allowed_updates=["message", "callback_query"])
+    touched = {}
     for u in ups:
         state["offset"] = u["update_id"] + 1
+        if "callback_query" in u:
+            try:
+                handle_cb(u["callback_query"], state, entries, touched)
+            except Exception as e:
+                print("Tugmani qayta ishlashda xato:", type(e).__name__)
+            continue
         if "message" in u and "text" in u["message"]:
             try:
                 handle(u["message"], state, entries)
             except Exception as e:  # bitta xabar butun jarayonni to'xtatmasin
                 print("Xabarni qayta ishlashda xato:", type(e).__name__)
+    finish_cb(touched, entries)
 
 
 def main():
@@ -335,11 +466,15 @@ def main():
                 st, en, title, span = report.prev_period(kind, today_d)
                 send_period(chat, entries, report.keys_between(entries, str(st), str(en)),
                             span, title, "days")
-        send(chat, "Xayrli tong! Bugungi 3 ta asosiy ishingizni yozing, har birini yangi qatordan.")
+        send(chat, "Xayrli tong! Bugungi 3 ta asosiy ishingizni yozing, har birini yangi qatordan.",
+             markup=MENU)
         state["prompt"] = {"kind": "morning", "date": day}
     elif chat and mode == "evening":
-        send(chat, evening_text(day, entries), html=True)
+        send_form(chat, day, entries)
         state["prompt"] = {"kind": "evening", "date": day}
+    if chat and state.get("kb") != 1:   # doimiy tugmalarni bir marta yoqamiz
+        send(chat, "Endi hamma narsa tugmalarda. Pastdagi menyudan tanlang.", markup=MENU)
+        state["kb"] = 1
     if json.dumps(entries, sort_keys=True) != before:  # o'zgarmasa, qayta shifrlamaymiz
         save_entries(entries, salt)
     dump(STATE, state)

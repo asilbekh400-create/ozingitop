@@ -132,7 +132,7 @@ def tg(method, **params):
 
 
 MENU = {"keyboard": [["📅 Bugun", "📊 Hafta"], ["📈 Oy", "🗓 Yil"],
-                     ["📝 Kechki hisobot", "✍️ Ertalabki ishlar"]],
+                     ["📝 Kechki hisobot", "🗓 Bugungi reja"]],
         "resize_keyboard": True, "is_persistent": True}
 
 
@@ -242,6 +242,64 @@ FORM = [
 ]
 
 
+import hashlib as _h
+
+YUTUQ = ["Rejani bajardim", "Yangi narsa o'rgandim", "Sog'lom kun bo'ldi", "Pul tejadim", "Muhim ish tugadi"]
+QIYIN = ["Charchoq", "Vaqt yetmadi", "Telefon chalg'itdi", "Kayfiyat yo'q", "Kutilmagan ish"]
+
+
+def hid(t):
+    return _h.md5(t.encode()).hexdigest()[:8]
+
+
+def prev_day(day):
+    return (datetime.strptime(day, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def plan_lib(day, entries):
+    """Tayyor ishlar: config.json ro'yxati + kecha bajarilmay qolganlar."""
+    lib = list(load(ROOT / "docs" / "config.json", {}).get("tasks", []))
+    y = entries.get(prev_day(day), {})
+    done = set(y.get("bajarildi", []))
+    for i, t in enumerate(y.get("tasks", []), 1):
+        if i not in done and t not in lib:
+            lib.append(t)
+    for t in entries.get(day, {}).get("tasks", []):
+        if t not in lib:
+            lib.append(t)
+    return lib
+
+
+def plan_text(day, entries):
+    tasks = entries.get(day, {}).get("tasks", [])
+    return (f"<b>Bugungi reja, {day}</b>\n\nIshlarni tanlang (eng ko'pi 5 ta), so'ng <b>Tasdiqlash</b>. "
+            f"Kechagi bajarilmaganlar ham ro'yxatda.\nO'z ishingiz bo'lsa, shunchaki yozib yuboring.\n\n"
+            f"Tanlandi: {len(tasks)}/5")
+
+
+def plan_markup(day, entries):
+    tasks = entries.get(day, {}).get("tasks", [])
+    rows = [[{"text": ("✅ " if t in tasks else "⬜ ") + t, "callback_data": f"m:{day}:{hid(t)}"}]
+            for t in plan_lib(day, entries)]
+    rows.append([{"text": "💾 Tasdiqlash", "callback_data": f"p:{day}"}])
+    return {"inline_keyboard": rows}
+
+
+def send_plan(chat, day, entries):
+    send(chat, plan_text(day, entries), html=True, markup=plan_markup(day, entries))
+
+
+def recompute_text(e):
+    for key, lib in (("yutuq", YUTUQ), ("qiyin", QIYIN)):
+        tags = [lib[i] for i in e.get(key + "_t", []) if i < len(lib)]
+        if e.get(key + "_x"):
+            tags.append(e[key + "_x"])
+        if tags:
+            e[key] = ", ".join(tags)
+        else:
+            e.pop(key, None)
+
+
 def form_text(day, entries):
     e = entries.get(day, {})
     tasks = e.get("tasks", [])
@@ -251,11 +309,8 @@ def form_text(day, entries):
            "Pastdagi tugmalarni bosib chiqing, so'ng <b>Saqlash</b>. "
            "Bosganlaringiz keyingi tekshiruvda belgilanadi (1-2 daqiqa), shoshilmasdan hammasini bosib chiqing.\n"
            "Soatlar: ish, o'qish, sport, oila, telefon, boshqa.")
-    if e.get("yutuq") or e.get("qiyin"):
-        txt += f"\n\nYutuq: {esc(e.get('yutuq', '-'))}\nQiyin: {esc(e.get('qiyin', '-'))}"
-    else:
-        txt += ("\n\nMatn bilan: <code>yutuq: ...</code> va <code>qiyin: ...</code> yozing. "
-                "Boshqa raqam: <code>xarajat: 45000</code>.")
+    txt += ("\n\nYutuq va qiyinchiliklarni tugmalardan tanlang. Boshqa raqam yoki o'z so'zingiz: "
+            "<code>xarajat: 45000</code>, <code>yutuq: ...</code>, <code>qiyin: ...</code>.")
     return txt
 
 
@@ -274,6 +329,12 @@ def form_markup(day, entries):
         for val, lab in opts:
             row.append({"text": ("✅" if cur == val else "") + lab, "callback_data": f"v:{day}:{field}:{val}"})
         rows.append(row)
+    for key, lib, title in (("yutuq", YUTUQ, "Yutuq"), ("qiyin", QIYIN, "Qiyin")):
+        sel = set(e.get(key + "_t", []))
+        rows.append([{"text": f"{title}:", "callback_data": "n"}])
+        for a in range(0, len(lib), 2):
+            rows.append([{"text": ("✅ " if i in sel else "") + lib[i], "callback_data": f"y:{day}:{key[0]}{i}"}
+                         for i in range(a, min(a + 2, len(lib)))])
     rows.append([{"text": "💾 Saqlash va natijani ko'rish", "callback_data": f"s:{day}"}])
     return {"inline_keyboard": rows}
 
@@ -337,15 +398,15 @@ def handle(msg, state, entries):
     if text.startswith("/start") or word in ("yordam", "menu"):
         send(chat, "Salom! Har kuni 08:00 da ishlaringizni, 21:00 da kun hisobotini so'rayman. "
                    "Hamma narsa pastdagi tugmalarda: Bugun, Hafta, Oy, Yil hisobotlari, "
-                   "Kechki hisobot (tugmalar bilan) va Ertalabki ishlar. "
+                   "Kechki hisobot va Bugungi reja (hammasi tugmalar bilan). "
                    "Javob 1-2 daqiqa kechikishi mumkin.", markup=MENU)
         return
     if text.startswith("/shablon") or word == "kechkihisobot":
         send_form(chat, today, entries)
         state["prompt"] = {"kind": "evening", "date": today}
         return
-    if word == "ertalabkiishlar":
-        send(chat, "Bugungi asosiy ishlaringizni yozing, har birini yangi qatordan.", markup=MENU)
+    if word in ("bugungireja", "ertalabkiishlar"):
+        send_plan(chat, today, entries)
         state["prompt"] = {"kind": "morning", "date": today}
         return
     cmd = text.split()[0].split("@")[0].lstrip("/").lower() if text.startswith("/") else ""
@@ -357,7 +418,12 @@ def handle(msg, state, entries):
     pairs, bad = parse_pairs(text)
     if pairs:
         day = prompt.get("date", today) if prompt.get("kind") == "evening" else today
-        entries.setdefault(day, {}).update(pairs)
+        e = entries.setdefault(day, {})
+        for k in ("yutuq", "qiyin"):
+            if k in pairs:
+                e[k + "_x"] = pairs.pop(k)
+        e.update(pairs)
+        recompute_text(e)
         note = f" Raqam kutilgan: {', '.join(bad)}." if bad else ""
         send(chat, summary(day, entries[day]) + note)
         send(chat, report.day_report(entries, day))
@@ -365,9 +431,10 @@ def handle(msg, state, entries):
         day = prompt.get("date", today)
         tasks = parse_tasks(text)
         if tasks:
-            entries.setdefault(day, {})["tasks"] = tasks
-            send(chat, "Saqlandi. Bugungi ishlar:\n" +
-                 "\n".join(f"{i}. {t}" for i, t in enumerate(tasks, 1)))
+            cur = entries.setdefault(day, {}).setdefault("tasks", [])
+            cur.extend(t for t in tasks if t not in cur)
+            del cur[5:]
+            send_plan(chat, day, entries)
     else:
         send(chat, "Pastdagi tugmalardan foydalaning.", markup=MENU)
 
@@ -382,7 +449,7 @@ def handle_cb(cb, state, entries, touched):
     if chat is None or chat != state["chat_id"]:
         return
     parts = cb.get("data", "").split(":")
-    if parts[0] == "n" or len(parts) < 3 and parts[0] != "s":
+    if parts[0] == "n" or len(parts) < 3 and parts[0] not in ("s", "p"):
         return
     day = parts[1]
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
@@ -404,6 +471,30 @@ def handle_cb(cb, state, entries, touched):
         i = int(parts[2])
         done.symmetric_difference_update({i})
         e["bajarildi"] = sorted(done)
+    elif parts[0] == "y" and len(parts) == 3 and parts[2][:1] in "yq" and parts[2][1:].isdigit():
+        key = "yutuq" if parts[2][0] == "y" else "qiyin"
+        i = int(parts[2][1:])
+        sel = set(e.get(key + "_t", []))
+        sel.symmetric_difference_update({i})
+        e[key + "_t"] = sorted(sel)
+        recompute_text(e)
+    elif parts[0] == "m" and len(parts) == 3:
+        tasks = e.setdefault("tasks", [])
+        t = next((x for x in plan_lib(day, entries) if hid(x) == parts[2]), None)
+        if t is None:
+            return
+        if t in tasks:
+            idx = tasks.index(t) + 1
+            tasks.remove(t)
+            # bajarildi raqamlari siljiydi
+            e["bajarildi"] = sorted({d if d < idx else d - 1 for d in e.get("bajarildi", []) if d != idx})
+        elif len(tasks) < 5:
+            tasks.append(t)
+        touched[(chat, msg.get("message_id"))] = (day, "plan")
+        return
+    elif parts[0] == "p":
+        touched[(chat, msg.get("message_id"))] = (day, "plan_ok")
+        return
     elif parts[0] == "s":
         touched[(chat, msg.get("message_id"))] = (day, True)
         return
@@ -414,13 +505,19 @@ def handle_cb(cb, state, entries, touched):
 
 def finish_cb(touched, entries):
     for (chat, mid), (day, save) in touched.items():
+        plan = save in ("plan", "plan_ok")
         if mid is not None:
             try:
-                tg("editMessageText", chat_id=chat, message_id=mid, text=form_text(day, entries),
-                   parse_mode="HTML", reply_markup=form_markup(day, entries))
+                tg("editMessageText", chat_id=chat, message_id=mid,
+                   text=(plan_text if plan else form_text)(day, entries), parse_mode="HTML",
+                   reply_markup=(plan_markup if plan else form_markup)(day, entries))
             except Exception as e:  # o'zgarmagan xabar ham xato beradi
                 print("Forma yangilanmadi:", type(e).__name__)
-        if save:
+        if save == "plan_ok":
+            tasks = entries.get(day, {}).get("tasks", [])
+            send(chat, "Reja saqlandi. Bugungi ishlar:\n" + ("\n".join(f"{i}. {t}" for i, t in enumerate(tasks, 1))
+                 or "(hech narsa tanlanmadi)") + "\n\nKechqurun 21:00 da natijani belgilaysiz.", markup=MENU)
+        elif save is True:
             send(chat, summary(day, entries.get(day, {})))
             send(chat, report.day_report(entries, day), markup=MENU)
 
@@ -466,15 +563,15 @@ def main():
                 st, en, title, span = report.prev_period(kind, today_d)
                 send_period(chat, entries, report.keys_between(entries, str(st), str(en)),
                             span, title, "days")
-        send(chat, "Xayrli tong! Bugungi 3 ta asosiy ishingizni yozing, har birini yangi qatordan.",
-             markup=MENU)
+        send(chat, "Xayrli tong!", markup=MENU)
+        send_plan(chat, day, entries)
         state["prompt"] = {"kind": "morning", "date": day}
     elif chat and mode == "evening":
         send_form(chat, day, entries)
         state["prompt"] = {"kind": "evening", "date": day}
-    if chat and state.get("kb") != 1:   # doimiy tugmalarni bir marta yoqamiz
+    if chat and state.get("kb") != 2:   # doimiy tugmalarni bir marta yoqamiz
         send(chat, "Endi hamma narsa tugmalarda. Pastdagi menyudan tanlang.", markup=MENU)
-        state["kb"] = 1
+        state["kb"] = 2
     if json.dumps(entries, sort_keys=True) != before:  # o'zgarmasa, qayta shifrlamaymiz
         save_entries(entries, salt)
     dump(STATE, state)

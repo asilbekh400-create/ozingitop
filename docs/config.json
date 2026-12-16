@@ -5,5 +5,14 @@
   "exerciseDaysShare": 0.5,
   "steps": 8000,
   "phoneMax": 2,
-  "saveRate": 0.2
+  "saveRate": 0.2,
+  "tasks": [
+    "Asosiy ish/loyiha ustida 2 soat",
+    "Ingliz tili 1 soat",
+    "Mashq 30 daqiqa",
+    "Kitob o'qish 30 daqiqa",
+    "Moliya hisobini yuritish",
+    "Oila bilan vaqt",
+    "Yangi ko'nikma o'rganish"
+  ]
 }

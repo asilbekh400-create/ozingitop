@@ -14,6 +14,8 @@ import os
 import re
 import secrets
 import sys
+import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -601,8 +603,18 @@ def finish_cb(touched, entries):
 
 
 def poll(state, entries):
-    ups = tg("getUpdates", offset=state["offset"], timeout=0,
-             allowed_updates=["message", "callback_query"])
+    for attempt in range(3):
+        try:
+            ups = tg("getUpdates", offset=state["offset"], timeout=0,
+                     allowed_updates=["message", "callback_query"])
+            break
+        except urllib.error.HTTPError:
+            raise  # token yoki sozlama xatosi: xabar kelaversin
+        except OSError as e:  # tarmoq uzilishi: qayta urinamiz
+            if attempt == 2:
+                print("Telegram'ga ulanib bo'lmadi:", type(e).__name__)
+                return
+            time.sleep(3)
     touched = {}
     for u in ups:
         state["offset"] = u["update_id"] + 1
